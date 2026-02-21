@@ -1,0 +1,118 @@
+
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+
+model AssetType {
+  id          String   @id @default(uuid())
+  name        String   @unique          
+  symbol      String   @unique          
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  wallets     Wallet[]
+  ledgerEntries LedgerEntry[]
+
+  @@map("asset_types")
+}
+
+
+model Account {
+  id          String      @id @default(uuid())
+  username    String      @unique
+  email       String      @unique
+  accountType AccountType @default(USER)
+  isActive    Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  wallets     Wallet[]
+
+  @@map("accounts")
+}
+
+enum AccountType {
+  USER
+  SYSTEM
+}
+
+
+model Wallet {
+  id          String   @id @default(uuid())
+  accountId   String
+  assetTypeId String
+  balance     Decimal  @default(0) @db.Decimal(20, 8)
+  version     Int      @default(0)   // optimistic lock version
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  account     Account   @relation(fields: [accountId], references: [id])
+  assetType   AssetType @relation(fields: [assetTypeId], references: [id])
+
+  debitEntries  LedgerEntry[] @relation("DebitWallet")
+  creditEntries LedgerEntry[] @relation("CreditWallet")
+
+  @@unique([accountId, assetTypeId])
+  @@map("wallets")
+}
+
+
+model Transaction {
+  id              String            @id @default(uuid())
+  idempotencyKey  String            @unique   // prevents duplicate processing
+  type            TransactionType
+  status          TransactionStatus @default(PENDING)
+  description     String?
+  metadata        Json?
+  createdAt       DateTime          @default(now())
+  completedAt     DateTime?
+
+  ledgerEntries   LedgerEntry[]
+
+  @@index([idempotencyKey])
+  @@index([type, status])
+  @@map("transactions")
+}
+
+enum TransactionType {
+  TOP_UP      // user purchases credits with real money
+  BONUS       // system issues free credits
+  SPEND       // user spends credits
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+
+model LedgerEntry {
+  id            String     @id @default(uuid())
+  transactionId String
+  assetTypeId   String
+  debitWalletId String     // money leaves this wallet
+  creditWalletId String    // money enters this wallet
+  amount        Decimal    @db.Decimal(20, 8)
+  balanceBefore Decimal    @db.Decimal(20, 8)   // credit wallet balance before
+  balanceAfter  Decimal    @db.Decimal(20, 8)   // credit wallet balance after
+  createdAt     DateTime   @default(now())
+
+  transaction   Transaction @relation(fields: [transactionId], references: [id])
+  assetType     AssetType  @relation(fields: [assetTypeId], references: [id])
+  debitWallet   Wallet     @relation("DebitWallet",  fields: [debitWalletId],  references: [id])
+  creditWallet  Wallet     @relation("CreditWallet", fields: [creditWalletId], references: [id])
+
+  @@index([transactionId])
+  @@index([debitWalletId])
+  @@index([creditWalletId])
+  @@map("ledger_entries")
+}
